@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """通用版：把政府公示 PDF 附件里的名单表格解析成 Excel
 用法：python parse_notice_pdf.py <pdf路径> [输出xlsx] [公示原文URL]
-特点：列名取自 PDF 表头，不硬编码字段，适配同版式不同字段的公示
+特点：列名取自 PDF 表头，不硬编码字段；适配同版式不同字段的公示
+
+已知边界：扫描件（图片型 PDF，无文本层）无法处理，需 OCR；本脚本未包含 OCR。
 """
 import os
 import re
@@ -19,8 +21,17 @@ def clean(c):
 
 
 def is_header(cells):
-    j = "".join(cells)
-    return ("序号" in j or "名称" in j) and ("编号" in j or "日期" in j or "类型" in j)
+    """表头判定：第一列不是纯数字，且该行至少有 2 个非空单元格。
+
+    早期写法要求表头必须出现「编号 / 日期 / 类型」，遇到「序号 / 申报单位 /
+    名称」这类表头会漏判，导致列名丢失、输出成「列1 / 列2」。
+    现在按结构判断，不按词判断。（2026-12-07 由广州市科技局公示实测发现并修复）
+    """
+    if not cells:
+        return False
+    if cells[0].isdigit():
+        return False
+    return sum(1 for c in cells if c) >= 2
 
 
 def parse_pdf(path):
@@ -88,8 +99,10 @@ def build(pdf_path, out_path, source_url=""):
         ("采集/解析时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         ("", ""),
         ("【已做到】", "附件内名单结构化，字段与 PDF 表头一致"),
-        ("【需人工核对】", "原 PDF 排版异常处需抽查；未做企业名称与工商登记一致性校验（公开可访问不等于可无限制再分发）"),
+        ("【需人工核对】", "原 PDF 排版异常处需抽查；未做企业名称与工商登记一致性校验"),
+        ("【不适用】", "扫描件（图片型 PDF）无文本层，本脚本不能处理"),
         ("【数据性质】", "政府公开公示信息，非个人信息"),
+        ("【使用限制】", "公开可访问不等于可无限制再发布，请自行核对原站条款"),
     ]:
         meta.append([k, v])
     meta.column_dimensions["A"].width = 18
