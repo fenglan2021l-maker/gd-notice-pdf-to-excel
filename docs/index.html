@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>公示名单 PDF → Excel · 样例与工具</title>
+<style>
+body{margin:0;padding:40px 24px;font:16px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#1a1a1a;background:#fafafa}
+.w{max-width:720px;margin:0 auto}
+h1{font-size:24px;margin:0 0 8px}
+p{color:#555}
+.card{display:block;background:#fff;border:1px solid #e2e2e2;border-radius:10px;padding:20px;margin:14px 0;text-decoration:none;color:inherit}
+.card:hover{border-color:#1f6feb}
+.card b{display:block;font-size:17px;margin-bottom:4px;color:#1f6feb}
+.card span{color:#666;font-size:14px}
+.note{font-size:13.5px;color:#888;margin-top:28px;border-top:1px solid #e2e2e2;padding-top:16px}
+</style>
+</head>
+<body>
+<div class="w">
+<h1>公示名单 PDF → Excel</h1>
+<p>把一个政府公示公告的 PDF 附件，整理成可筛选的表格，每条记录都能追回原文位置。</p>
+
+<a class="card" href="./tool/">
+  <b>在线试用：把 PDF 转成 Excel</b>
+  <span>直接在浏览器里解析，文件不上传、不经过任何服务器。支持带文本层、带表格框线的公示名单类 PDF。</span>
+</a>
+
+<a class="card" href="https://github.com/fenglan2021l-maker/gd-notice-pdf-to-excel">
+  <span><b>源码与实测记录</b>
+  包含已处理的样例数据、可复现的解析脚本、核验记录，以及明确写出的做不到的部分。</span>
+</a>
+
+<div class="note">
+说明：在线工具只处理表格结构规整的名单类 PDF；扫描件、图片型 PDF 无法解析，会直接提示失败，不会给出假结果。
+列名取自 PDF 表头原文，不写死；原文错误不自动纠正；不做企业名称与工商登记一致性校验。
+</div>
+</div>
+</body>
+</html>
