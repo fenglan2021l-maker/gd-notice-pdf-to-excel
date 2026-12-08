@@ -61,6 +61,7 @@
       <li><b>只支持表格结构规整的名单类文件</b>（表头一行、数据每行一条）。合并单元格、多层表头、跨行跨列的复杂排版不保证正确。</li>
       <li><b>列名取自 PDF 表头原文</b>，不写死；但不同单位版式不同，字段含义要自己核对。</li>
       <li><b>不做企业名称与工商登记一致性校验</b>，原文写错的地方照原文输出。</li>
+      <li><b>有些 PDF 网页里读不出文字。</b>部分政府网站生成的 PDF 字体编码特殊，桌面软件能正常打开和复制文字，但浏览器解析库读不出来。这类文件请直接发给我，我用另一套工具处理。</li>
       <li>解析结果的准确性以你的核验为准，本页面不替你做正确性担保。</li>
     </ul>
   </div>
@@ -75,30 +76,52 @@ const $ = id => document.getElementById(id);
 const msg = (t, cls) => { const m = $('msg'); m.className = 'msg ' + cls; m.textContent = t; };
 const clearMsg = () => { const m = $('msg'); m.className = 'msg'; m.textContent = ''; };
 
-/* ---------- 从 operator list 取单元格矩形 ---------- */
-async function extractRects(page) {
+/* ---------- 从 operator list 取网格：矩形单元格 + 线条 ---------- */
+async function extractGrid(page) {
+  const H = page.view[3];
   const opList = await page.getOperatorList();
   const OPS = pdfjsLib.OPS;
-  const rects = [];
+  const rects = [], hLines = [], vLines = [];
   for (let i = 0; i < opList.fnArray.length; i++) {
     if (opList.fnArray[i] !== OPS.constructPath) continue;
     const a = opList.argsArray[i];
     const ops = a[0];
-    if (!ops || ops.length !== 1 || ops[0] !== OPS.rectangle) continue;
-    const box = a[2];
-    if (!box || box.length !== 4) continue;
-    const [x0, x1, ya, yb] = box;
-    const top = Math.min(ya, yb), bottom = Math.max(ya, yb);
-    const w = x1 - x0, h = bottom - top;
-    if (w < 3 || h < 3) continue;
-    if (w > 500 || h > 700) continue;
-    rects.push({ x0, x1, top, bottom, w, h });
+    if (!ops || !ops.length) continue;
+    if (ops.length === 1 && ops[0] === OPS.rectangle) {
+      const b = a[2];
+      if (!b || b.length !== 4) continue;
+      const top = Math.min(b[2], b[3]), bottom = Math.max(b[2], b[3]);
+      const w = b[1] - b[0], h = bottom - top;
+      if (w < 3 || h < 3 || w > 500 || h > 700) continue;
+      rects.push({ x0: b[0], x1: b[1], top, bottom });
+    } else {
+      const coords = a[1];
+      if (!coords) continue;
+      let k = 0, prev = null;
+      for (const op of ops) {
+        if (op === 13 || op === 14) {
+          const x = coords[k++], y = H - coords[k++];
+          if (op === 14 && prev) {
+            if (Math.abs(prev[1] - y) < 1.5) {
+              const len = Math.abs(x - prev[0]);
+              if (len > 80) hLines.push({ y: (y + prev[1]) / 2, x0: Math.min(prev[0], x), x1: Math.max(prev[0], x) });
+            } else if (Math.abs(prev[0] - x) < 1.5) {
+              const len = Math.abs(y - prev[1]);
+              if (len > 40) vLines.push({ x: (x + prev[0]) / 2, y0: Math.min(prev[1], y), y1: Math.max(prev[1], y) });
+            }
+          }
+          prev = [x, y];
+        } else if (op === 15) { k += 6; prev = null; }
+        else if (op === 16 || op === 17) { k += 4; prev = null; }
+        else if (op === 18) { prev = null; }
+      }
+    }
   }
-  return rects;
+  return { rects, hLines, vLines };
 }
 
-/* ---------- 把矩形边界收成网格线（只保留反复出现的边界，滤掉孤立框） ---------- */
-function gridLines(rects, which, minCount) {
+/* ---------- 把边界收成网格线（只保留反复出现的边界，滤掉孤立框） ---------- */
+function gridLines(rects, hLines, vLines, which, minCount) {
   const buckets = [];
   const push = v => {
     for (const b of buckets) {
@@ -110,6 +133,8 @@ function gridLines(rects, which, minCount) {
     if (which === 'x') { push(r.x0); push(r.x1); }
     else { push(r.top); push(r.bottom); }
   }
+  if (which === 'x') { for (const l of vLines) push(l.x); }
+  else { for (const l of hLines) push(l.y); }
   return buckets.filter(b => b.c >= minCount).map(b => b.v).sort((a, b) => a - b);
 }
 
@@ -121,13 +146,16 @@ async function parsePdf(file) {
   let rows = [];
   let pageUsed = 0;
   let title = '';
+  const stat = { rects: 0, h: 0, v: 0, chars: 0 };
 
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const H = page.view[3];
-    const rects = await extractRects(page);
+    const grid0 = await extractGrid(page);
+    stat.rects += grid0.rects.length; stat.h += grid0.hLines.length; stat.v += grid0.vLines.length;
     const tc = await page.getTextContent();
     const items = tc.items.filter(it => it.str && it.str.trim());
+    stat.chars += items.reduce((n, it) => n + it.str.length, 0);
 
     if (p === 1 && items.length) {
       const cands = items
@@ -146,10 +174,11 @@ async function parsePdf(file) {
       }
     }
 
-    if (rects.length < 4) continue;
+    const rects = grid0.rects, hL = grid0.hLines, vL = grid0.vLines;
+    if (rects.length < 2 && hL.length < 2) continue;
 
-    const xs = gridLines(rects, 'x', 3);
-    const ys = gridLines(rects, 'y', 2);
+    const xs = gridLines(rects, hL, vL, 'x', 2);
+    const ys = gridLines(rects, hL, vL, 'y', 2);
     if (xs.length < 3 || ys.length < 3) continue;
 
     pageUsed++;
@@ -169,12 +198,16 @@ async function parsePdf(file) {
     );
 
     for (const row of pageRows) {
-      if (!header) { header = row; continue; }
+      if (!header) {
+        // 只认第一列是「序号/编号」的行当表头；封面、标题框这类网格跳过
+        if (/序号|编号/.test(row.join(''))) header = row;
+        continue;
+      }
       if (/^\d+$/.test((row[0] || '').trim())) rows.push(row);
     }
   }
 
-  return { header, rows, pages: pdf.numPages, pageUsed, title };
+  return { header, rows, pages: pdf.numPages, pageUsed, title, stat };
 }
 
 /* ---------- 主流程 ---------- */
@@ -194,7 +227,16 @@ async function handleFile(file) {
   }
 
   if (!r.header || !r.rows.length) {
-    msg('这个文件里没有找到可识别的表格。最常见的原因是：它是扫描件或图片型 PDF（没有文本层）。本工具不处理这类文件，也不会输出假结果。', 'err');
+    const st = r.stat || { rects: 0, h: 0, v: 0, chars: 0 };
+    let why;
+    if (st.chars < 50) {
+      why = '浏览器端读不出这份 PDF 的文字。两种可能：① 它是扫描件或图片型 PDF；② 它的字体编码方式浏览器解析库不支持（有些政府网站生成的 PDF 属于这种，用桌面软件能打开、也能复制文字，但网页里读不出来）。不管哪种，本工具都处理不了。';
+    } else if (st.rects + st.h + st.v < 2) {
+      why = '这份文件有文字（' + st.chars + ' 字），但没有任何表格框线——它靠空格或制表位对齐排版。当前版本只支持带框线的表格，处理不了这种。';
+    } else {
+      why = '检测到 ' + st.rects + ' 个单元格框、' + st.h + ' 条横线、' + st.v + ' 条竖线，但拼不出「第一列是序号」的表格。可能是表头结构和常见版式不同。';
+    }
+    msg(why + ' 如果需要，把文件发给我，我按这个版式单独适配。［诊断：字符 ' + st.chars + '，框 ' + st.rects + '，横线 ' + st.h + '，竖线 ' + st.v + '，页数 ' + r.pages + '］', 'err');
     return;
   }
 
