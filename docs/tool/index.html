@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>公示名单 PDF → Excel（交互式样品）</title>
+<title>公示名单 PDF 整理服务</title>
 <style>
   :root{--ink:#1a1a1a;--muted:#666;--line:#e2e2e2;--accent:#1f6feb;--warn:#b45309;--err:#b91c1c;--ok:#15803d;--bg:#fafafa}
   *{box-sizing:border-box}
@@ -34,13 +34,20 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>公示名单 PDF → Excel</h1>
-  <div class="sub">交互式样品：在浏览器里解析，文件不上传、不经过任何服务器。</div>
+  <h1>公示名单 PDF 整理服务</h1>
+  <div class="sub">把部分政府公示名单 PDF 整理为 Excel，保留来源信息和核验记录。</div>
+
+  <div class="card">
+    <p style="margin:0 0 10px">不同网站生成的 PDF 格式差异较大。<b>请先提供一份公开发布的 PDF 样本</b>，确认格式能否适配后，再安排在线演示或人工处理。</p>
+    <p style="margin:0 0 6px"><b>支持范围：</b>带文本层、表格结构规整的部分名单 PDF。</p>
+    <p style="margin:0 0 6px"><b>暂不支持：</b>扫描件、特殊字体编码、复杂表格结构。</p>
+    <p style="margin:0"><b>文件处理：</b>下面的在线演示在浏览器本地运行，不上传文件。</p>
+  </div>
 
   <div class="card">
     <div class="drop" id="drop">
-      <div><b>点这里选择 PDF</b>，或把文件拖进来</div>
-      <div style="margin-top:6px;font-size:13px">支持带文本层、带表格框线的公示名单类 PDF</div>
+      <div><b>在线演示</b>：点这里选一份 PDF，看看处理成什么样</div>
+      <div style="margin-top:6px;font-size:13px">这是演示，不是通用转换器。格式不适配时会明确告诉你原因。</div>
     </div>
     <input type="file" id="file" accept="application/pdf,.pdf">
     <div class="msg" id="msg"></div>
