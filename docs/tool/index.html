@@ -30,6 +30,11 @@
   .meta b{color:var(--ink)}
   ul.lim{margin:8px 0 0;padding-left:20px;font-size:13.5px;color:var(--muted)}
   ul.lim li{margin:3px 0}
+  .verify{margin-top:10px;padding:10px 12px;background:#f6f8fa;border:1px solid var(--line);border-radius:8px;font-size:13.5px}
+  .verify b{display:block;margin-bottom:4px}
+  .verify ul{margin:0;padding-left:18px}
+  .verify li{margin:2px 0}
+  .verify .note{margin-top:6px;color:var(--muted);font-size:12.5px}
 </style>
 </head>
 <body>
@@ -145,11 +150,61 @@ function gridLines(rects, hLines, vLines, which, minCount) {
   return buckets.filter(b => b.c >= minCount).map(b => b.v).sort((a, b) => a - b);
 }
 
+/* ---------- 文字坐标聚类（无框线 / 线条混乱时兜底） ---------- */
+function groupRowsByText(items, H, tol) {
+  tol = tol || 6;
+  const rows = [];
+  for (const it of items) {
+    const y = H - it.transform[5];
+    let r = rows.find(r => Math.abs(r.y - y) <= tol);
+    if (!r) { r = { y: y, items: [] }; rows.push(r); }
+    r.items.push({ s: it.str, x: it.transform[4] });
+  }
+  rows.sort((a, b) => a.y - b.y);
+  for (const r of rows) r.items.sort((a, b) => a.x - b.x);
+  return rows;
+}
+
+function headerColsFromRow(row) {
+  const cols = [];
+  for (const it of row.items) {
+    if (!it.s.trim()) continue;
+    cols.push({ s: it.s.trim(), x: it.x });
+  }
+  return cols.length >= 2 ? cols : null;
+}
+
+function fillRowByCols(row, cols) {
+  const cells = new Array(cols.length).fill('');
+  const its = row.items.filter(i => i.s && i.s.trim());
+  if (!its.length) return cells;
+  // 情况一：文字块数量与列数一致，直接按顺序对应（最可靠）
+  if (its.length === cols.length) {
+    for (let k = 0; k < cols.length; k++) cells[k] = its[k].s;
+    return cells;
+  }
+  // 情况二：按列边界分配（用相邻表头 x 的中点做边界）
+  const bounds = [];
+  for (let k = 0; k < cols.length - 1; k++) bounds.push((cols[k].x + cols[k + 1].x) / 2);
+  for (const it of its) {
+    let ci = 0;
+    while (ci < bounds.length && it.x >= bounds[ci]) ci++;
+    cells[ci] += it.s;
+  }
+  return cells;
+}
+
 /* ---------- 解析一份 PDF ---------- */
 async function parsePdf(file) {
   const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await pdfjsLib.getDocument({
+    data: buf,
+    cMapUrl: './vendor/cmaps/',
+    cMapPacked: true,
+    useSystemFonts: true,
+  }).promise;
   let header = null;
+  let textCols = null;
   let rows = [];
   let pageUsed = 0;
   let title = '';
@@ -186,31 +241,67 @@ async function parsePdf(file) {
 
     const xs = gridLines(rects, hL, vL, 'x', 2);
     const ys = gridLines(rects, hL, vL, 'y', 2);
-    if (xs.length < 3 || ys.length < 3) continue;
+    const rowsBefore = rows.length;
+    const gridOk = xs.length >= 3 && ys.length >= 3;
 
-    pageUsed++;
+    if (gridOk) {
+      pageUsed++;
+      const grid = ys.slice(0, -1).map(() => xs.slice(0, -1).map(() => []));
+      for (const it of items) {
+        const x = it.transform[4];
+        const y = H - it.transform[5];
+        const ci = xs.findIndex((v, i) => i < xs.length - 1 && x >= xs[i] - 1 && x < xs[i + 1] - 1);
+        const ri = ys.findIndex((v, i) => i < ys.length - 1 && y >= ys[i] - 1 && y < ys[i + 1] - 1);
+        if (ci < 0 || ri < 0) continue;
+        grid[ri][ci].push({ str: it.str, x, y });
+      }
 
-    const grid = ys.slice(0, -1).map(() => xs.slice(0, -1).map(() => []));
-    for (const it of items) {
-      const x = it.transform[4];
-      const y = H - it.transform[5];
-      const ci = xs.findIndex((v, i) => i < xs.length - 1 && x >= xs[i] - 1 && x < xs[i + 1] - 1);
-      const ri = ys.findIndex((v, i) => i < ys.length - 1 && y >= ys[i] - 1 && y < ys[i + 1] - 1);
-      if (ci < 0 || ri < 0) continue;
-      grid[ri][ci].push({ str: it.str, x, y });
+      const pageRows = grid.map(r =>
+        r.map(cell => cell.sort((a, b) => (a.y - b.y) || (a.x - b.x)).map(c => c.str).join(''))
+      );
+
+      for (const row of pageRows) {
+        if (!header) {
+          if (/序号|编号/.test(row.join(''))) { header = row; textCols = null; }
+          continue;
+        }
+        if (/^\d+$/.test((row[0] || '').trim())) rows.push(row);
+      }
     }
 
-    const pageRows = grid.map(r =>
-      r.map(cell => cell.sort((a, b) => (a.y - b.y) || (a.x - b.x)).map(c => c.str).join(''))
-    );
-
-    for (const row of pageRows) {
+    if (rowsBefore === 0 && rows.length === 0 && header) {
+      header = null;
+      textCols = null;
+    }
+    if (!header || rows.length === rowsBefore) {
+      const trows = groupRowsByText(items, H);
       if (!header) {
-        // 只认第一列是「序号/编号」的行当表头；封面、标题框这类网格跳过
-        if (/序号|编号/.test(row.join(''))) header = row;
-        continue;
+        for (let ti = 0; ti < trows.length; ti++) {
+          const r = trows[ti];
+          if (r.items.length >= 2 && /序号|编号/.test(r.items.map(i => i.s).join(''))) {
+            const cols = headerColsFromRow(r);
+            if (cols) {
+              header = cols.map(c => c.s);
+              textCols = cols;
+              if (!gridOk) pageUsed++;
+              for (let i = ti + 1; i < trows.length; i++) {
+                const cells = fillRowByCols(trows[i], textCols);
+                if (/^\d+$/.test((cells[0] || '').trim())) rows.push(cells);
+              }
+              break;
+            }
+          }
+        }
+      } else if (textCols) {
+        let added = 0;
+        for (const r of trows) {
+          const joined = r.items.map(i => i.s).join('');
+          if (/序号|编号/.test(joined) && r.items.length <= textCols.length + 1) continue;
+          const cells = fillRowByCols(r, textCols);
+          if (/^\d+$/.test((cells[0] || '').trim())) { rows.push(cells); added++; }
+        }
+        if (added && !gridOk) pageUsed++;
       }
-      if (/^\d+$/.test((row[0] || '').trim())) rows.push(row);
     }
   }
 
@@ -277,6 +368,49 @@ async function handleFile(file) {
     (r.title ? '首页标题：<b>' + r.title + '</b><br>' : '') +
     '记录数：<b>' + r.rows.length + '</b>　列数：<b>' + r.header.length + '</b>　解析时间：' + stamp +
     (r.rows.length > 200 ? '<br><span style="color:#b45309">预览只显示前 200 条，Excel 里是全部。</span>' : '');
+  // —— 自动核验 ——
+  const vlist = [];
+  const seqCol = r.header.findIndex(h => /序号|编号/.test(h || ''));
+  if (seqCol >= 0) {
+    const nums = [];
+    const bad = [];
+    r.rows.forEach((row, i) => {
+      const v = parseInt((row[seqCol] || '').trim(), 10);
+      if (isNaN(v)) bad.push(i + 1); else nums.push(v);
+    });
+    if (bad.length) vlist.push('序号列有 ' + bad.length + ' 处不是数字（第 ' + bad.slice(0, 5).join('、') + ' 行）');
+    if (nums.length > 1) {
+      let gaps = 0;
+      for (let i = 1; i < nums.length; i++) if (nums[i] !== nums[i - 1] + 1) gaps++;
+      if (gaps) vlist.push('序号有 ' + gaps + ' 处不连续（跨页断号属正常，也需留意漏行）');
+      else vlist.push('序号连续：' + nums[0] + ' 到 ' + nums[nums.length - 1]);
+    }
+  }
+  r.header.forEach((h, ci) => {
+    const empty = r.rows.filter(row => !((row[ci] || '').trim())).length;
+    if (empty) vlist.push('「' + h + '」列有 ' + empty + ' 个空值');
+  });
+  const nameCol = r.header.findIndex(h => /名称/.test(h || ''));
+  if (nameCol >= 0) {
+    const seen = {};
+    const dups = [];
+    r.rows.forEach(row => {
+      const v = (row[nameCol] || '').trim();
+      if (!v) return;
+      if (seen[v]) dups.push(v); else seen[v] = 1;
+    });
+    if (dups.length) vlist.push('名称重复 ' + dups.length + ' 个：' + dups.slice(0, 3).join('、'));
+    else vlist.push('名称无重复');
+  }
+  if (!vlist.length) vlist.push('未发现明显异常');
+
+  const vbox = document.createElement('div');
+  vbox.className = 'verify';
+  vbox.innerHTML = '<b>自动核验</b><ul>' + vlist.map(t => '<li>' + t + '</li>').join('') + '</ul>' +
+    '<div class="note">核验只检查结构（序号、空值、重复），不核对内容是否与工商登记一致。原始文件里的错字不会自动纠正。</div>';
+  const metaEl = $('meta');
+  metaEl.parentNode.insertBefore(vbox, metaEl.nextSibling);
+
   $('result').style.display = 'block';
 
   $('dl').onclick = () => {
